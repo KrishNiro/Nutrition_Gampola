@@ -1,0 +1,61 @@
+<%
+ const currentPage = page || 'dashboard';
+ const navItems = [
+   ['dashboard','/','Programme overview','grid',true],
+   ['monitoring','/monitoring','Monitoring visits','clipboard',can('monitoring')],
+   ['students','/students','Student numbers','users',can('students')],
+   ['nutrition','/nutrition','Nutritional status','heart',can('nutrition')],
+   ['expenditure','/expenditure','Expenditure','wallet',can('expenditure')],
+   ['reports','/reports','Reports & exports','file',['admin','officer','nutrition','finance'].includes(user.role)],
+ ];
+ const roleNames = {admin:'Administrator',officer:'Supervision officer',teacher:'Nutrition teacher',nutrition:'Nutrition officer',finance:'Finance officer'};
+ const scopeQuery = new URLSearchParams(Object.entries(filters||{}).filter(([k,v])=>v!==undefined&&v!==null&&v!=='')).toString();
+ const querySuffix = scopeQuery ? '?'+scopeQuery : '';
+ const pageNames = {dashboard:'Programme overview',monitoring:'Monitoring visits',students:'Student numbers',nutrition:'Nutritional status',expenditure:'Monthly expenditure',reports:'Reports & exports',admin:'Schools & users',account:'My account'};
+%>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+ <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false}'><meta name="color-scheme" content="light"><meta name="csrf-token" content="<%= csrfToken %>">
+ <title><%= pageNames[currentPage] || 'School nutrition' %> · Nutrition ZEO Gampola</title>
+ <link rel="icon" href="/assets/zone-logo.jpeg"><link rel="stylesheet" href="/app.css">
+ <script src="/vendor/htmx.min.js" defer></script><script src="/app.js" defer></script>
+</head>
+<body>
+ <a class="skip-link" href="#main-content">Skip to content</a>
+ <div id="app-shell" class="app-shell">
+  <header class="topbar">
+   <button type="button" class="mobile-menu icon-button" id="menu-toggle" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation"><%- include('partials/icon',{name:'menu'}) %></button>
+   <a class="brand-emblem" href="/<%= querySuffix %>" aria-label="Nutrition ZEO dashboard"><img src="/assets/government-emblem.jpeg" alt="Sri Lankan government emblem"></a>
+   <a href="/<%= querySuffix %>" class="brand-title"><strong>NUTRITION ZEO <span>— Gampola</span></strong><span class="brand-subtitle">School nutrition programme management</span></a>
+   <div class="header-motif" aria-hidden="true"><%- include('partials/motif') %></div>
+   <a class="header-user" href="/account"><span class="avatar"><%= (user.displayName || user.username || 'U').trim().slice(0,1).toUpperCase() %></span><span><strong><%= user.displayName %></strong><small><%= roleNames[user.role] || user.role %></small></span></a>
+   <div class="zone-mark"><img src="/assets/zone-logo.jpeg" alt="Gampola Zonal Education Office logo"></div>
+  </header>
+  <aside id="sidebar" class="sidebar" aria-label="Main navigation">
+   <div class="sidebar-top"><span class="nav-caption">WORKSPACE</span><button type="button" class="mobile-close icon-button" aria-label="Close navigation"><%- include('partials/icon',{name:'close'}) %></button></div>
+   <nav class="nav-list">
+    <% for(const [key,href,text,icon,allowed] of navItems) { if(!allowed)continue; %>
+     <a class="nav-link <%= currentPage===key?'active':'' %>" href="<%= href+querySuffix %>" <%- currentPage===key?'aria-current="page"':'' %>><%- include('partials/icon',{name:icon}) %><span><%= text %></span><% if(currentPage===key){ %><span class="nav-active-dot"></span><% } %></a>
+    <% } %>
+   </nav>
+   <% if(user.role==='admin'){ %><div class="nav-divider"></div><span class="nav-caption">ADMINISTRATION</span><nav class="nav-list"><a href="/admin" class="nav-link <%= currentPage==='admin'?'active':'' %>" <%- currentPage==='admin'?'aria-current="page"':'' %>><%- include('partials/icon',{name:'settings'}) %><span>Schools & users</span></a></nav><% } %>
+   <div class="sidebar-bottom"><div class="zone-note"><div class="zone-note-symbol"><%- include('partials/icon',{name:'leaf'}) %></div><strong>Good nutrition.<br>Better learning.</strong><span>Central Province<br>Kandy District</span></div><a class="nav-link <%= currentPage==='account'?'active':'' %>" href="/account"><%- include('partials/icon',{name:'user'}) %><span>My account</span></a><form method="post" action="/logout"><input type="hidden" name="_csrf" value="<%= csrfToken %>"><button class="nav-link logout-button" type="submit"><%- include('partials/icon',{name:'logout'}) %><span>Sign out</span></button></form></div>
+  </aside>
+  <button class="menu-backdrop" type="button" aria-label="Close navigation"></button>
+  <section class="workspace" aria-label="Reporting workspace">
+   <%- include('partials/summary') %>
+   <main id="main-content" class="main-content" tabindex="-1">
+    <div class="content-wrap">
+     <% if(error){ %><div class="notice notice-error" role="alert"><%- include('partials/icon',{name:'alert'}) %><div><strong>Please check your information</strong><p><%= error %></p></div></div><% } %>
+     <% if(success){ %><div class="notice notice-success" role="status"><%- include('partials/icon',{name:'check'}) %><div><strong><%= success %></strong></div></div><% } %>
+     <% if(user.mustChangePassword && currentPage!=='account'){ %><div class="notice notice-warning" role="status"><%- include('partials/icon',{name:'lock'}) %><div><strong>Set your own password</strong><p>Your account is using a temporary password. <a href="/account">Change it in My account</a>.</p></div></div><% } %>
+     <%- include('partials/'+currentPage) %>
+     <footer class="workspace-footer"><span>Gampola Zonal Education Office</span><span><span class="status-dot"></span> Central Province, Sri Lanka</span></footer>
+    </div>
+   </main>
+  </section>
+ </div>
+</body>
+</html>
