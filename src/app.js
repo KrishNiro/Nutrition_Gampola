@@ -227,6 +227,22 @@ app.post('/reports/:id/request-edit',async(req,res)=>{
     const version=r.version+1;await tx.update(reports).set({status:'edit_requested',editReason:reason,version,updatedAt:new Date()}).where(eq(reports.id,id));await tx.insert(reportRevisions).values({reportId:id,version,data:r.data,status:'edit_requested',actorId:req.user.id});await audit(req.user.id,'edit_requested','report',id,{reason},tx);
   });flash(req,'success','Edit request sent to the administrator.');redirect(req,res,'/reports');
 });
+app.post('/reports/:id/delete',admin,async(req,res)=>{
+  const id=integer(req.params.id,'Report ID',{min:1,max:2147483647});
+  await db.transaction(async tx=>{
+    const [record]=await tx.select().from(reports).where(eq(reports.id,id)).for('update');
+    if(!record)throw new InputError('Report not found.',404);
+    const revisions=await tx.delete(reportRevisions).where(eq(reportRevisions.reportId,id)).returning({data:reportRevisions.data});
+    await tx.delete(reports).where(eq(reports.id,id));
+    if(record.kind==='monitoring'){
+      const photoIds=new Set([record.data,record.submittedData,...revisions.map(r=>r.data)].map(data=>data?.photoId).filter(Boolean));
+      for(const photoId of photoIds)await tx.execute(sql`delete from monitoring_photos where id=${photoId}`);
+    }
+    await audit(req.user.id,'report_delete','report',id,{kind:record.kind,schoolId:record.schoolId,period:record.period},tx);
+  });
+  flash(req,'success','Report deleted.');
+  redirect(req,res,'/reports');
+});
 app.post('/reports/:id/reopen',admin,async(req,res)=>{
   const id=integer(req.params.id,'Report ID',{min:1});
   await db.transaction(async tx=>{const [r]=await tx.select().from(reports).where(eq(reports.id,id)).for('update');if(!r)throw new InputError('Report not found.',404);if(!['submitted','edit_requested'].includes(r.status))throw new InputError('This report is already editable.',409);

@@ -84,6 +84,15 @@ test('authenticated reporting workflow and authorization',{skip:!enabled},async 
    const {PDFDocument}=await import('pdf-lib');
    assert.equal((await PDFDocument.load(exported.body)).getPageCount(),2);
    assert.match((await officer.get(`/exports/monitoring/${id}?format=csv`)).text,/"Yes"/);
+   assert.equal((await officer.post(`/reports/${id}/delete`).type('form').send({_csrf:token(page.text)})).status,403);
+   const adminPage=await admin.get(`/monitoring?month=2009-01&id=${id}`);
+   assert.match(adminPage.text,/Delete report/);
+   assert.equal((await admin.post(`/reports/${id}/delete`).type('form').send({_csrf:token(adminPage.text)})).status,303);
+   assert.equal((await officer.get(`/reports/monitoring/${id}/photo`)).status,404);
+   assert.equal((await db.select().from(reportRevisions).where(eq(reportRevisions.reportId,id))).length,0);
+   assert.equal((await db.execute(sql`select id from monitoring_photos where id=${saved.data.photoId}`)).rows.length,0);
+   assert.equal((await db.select().from(auditLog).where(and(eq(auditLog.entityId,id),eq(auditLog.action,'report_delete')))).length,1);
+
   });
   await t.test('supplier contact numbers persist and appear in exports',async()=>{
    const page=await teacher.get('/suppliers?month=2098-09');

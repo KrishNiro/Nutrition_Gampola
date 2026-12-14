@@ -1,0 +1,4 @@
+<form method="post" action="/reports/<%= record.id %>/delete" data-confirm="Permanently delete this report, its revisions and any attached photos?">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+  <button type="submit" class="text-button danger">Delete report</button>
+</form>
