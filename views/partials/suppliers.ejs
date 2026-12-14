@@ -1,0 +1,45 @@
+<%
+ const kind='suppliers';
+ const f={...(selected?.data||{}),...(formData||{})};
+ const locked=!!selected&&!['draft','reopened'].includes(selected.status);
+%>
+<div class="page-heading">
+  <div><h1>Suppliers</h1><p>Enter one supplier per record for the selected reporting year.</p></div>
+  <%- include('export-buttons',{exportPath:'/exports/suppliers',exportFilters:filters}) %>
+</div>
+<%- include('filters') %>
+<%- include('record-list',{kind}) %>
+<section class="panel form-panel">
+  <div class="panel-heading">
+    <div><h2><%= selected?'Supplier record #'+selected.id:'New supplier record' %></h2></div>
+    <span class="badge badge-<%= selected?.status||'draft' %>"><%= (selected?.status||'New report').replaceAll('_',' ') %></span>
+  </div>
+  <form method="post" action="/reports/suppliers" class="report-form">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+    <input type="hidden" name="formToken" value="<%= reportFormToken %>">
+    <input type="hidden" name="id" value="<%= selected?.id||'' %>">
+    <input type="hidden" name="version" value="<%= selected?.version||0 %>">
+    <fieldset <%= locked?'disabled':'' %>>
+      <div class="form-grid">
+        <%- include('form-school',{f}) %>
+        <label class="field"><span>Reporting year <b>*</b></span><input type="number" name="year" min="2000" max="2099" value="<%= f.year||selected?.period||filters.year %>" required <%= selected?'readonly':'' %>></label>
+        <% for(const field of supplierFields){ %>
+          <label class="field"><span><%= field.label %> <b>*</b></span>
+            <% if(field.options){ %>
+              <select name="<%= field.key %>" required>
+                <option value="">Select</option>
+                <% for(const option of field.options){ %><option <%= f[field.key]===option?'selected':'' %>><%= option %></option><% } %>
+              </select>
+            <% } else if(field.number){ %>
+              <input type="number" min="0" max="100000" step="1" name="<%= field.key %>" value="<%= f[field.key]??'' %>" required>
+            <% } else { %>
+              <input name="<%= field.key %>" maxlength="<%= field.max %>" value="<%= f[field.key]??'' %>" required autocomplete="off">
+            <% } %>
+          </label>
+        <% } %>
+      </div>
+    </fieldset>
+    <%- include('form-actions',{locked}) %>
+  </form>
+</section>
+<%- include('edit-controls',{locked,kind}) %>

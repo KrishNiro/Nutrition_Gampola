@@ -13,6 +13,8 @@ import {db,pool} from './db/index.js';
 import {users,schools,reports,reportRevisions,auditLog,passwordResets} from './db/schema.js';
 import {KINDS,LABELS,can,filtersFrom,defaults,localDate,InputError,text,integer,password,validateReport,periodMatches,computeSummary} from './domain.js';
 import {buildReportPdf} from './pdf.js';
+import {buildReportCsv} from './csv.js';
+import {supplierFields} from './supplier-fields.js';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const PgStore=connectPgSimple(session);
@@ -72,9 +74,9 @@ async function accessibleReports(user){
 async function context(req) {
   const f=filtersFrom(req.query);const [ss,rs]=await Promise.all([allowedSchools(req.user),accessibleReports(req.user)]);
   if(['teacher','nutrition','finance'].includes(req.user.role))f.schoolId=String(req.user.schoolId??'');
-  if(f.schoolId && !ss.some(s=>s.id===Number(f.schoolId)))throw new InputError('The selected school is not available to this account.',403);
+  if(f.schoolId && Number(f.schoolId)!==req.user.schoolId && !ss.some(s=>s.id===Number(f.schoolId)))throw new InputError('The selected school is not available to this account.',403);
   const summary=computeSummary(rs,ss,req.user,f);
-  const coverage=KINDS.filter(k=>can(req.user,k)).map(kind=>({kind,label:LABELS[kind],count:new Set(rs.filter(r=>r.kind===kind&&r.submittedData&&periodMatches(r,f)).map(r=>r.schoolId)).size,total:summary.expectedSchools}));
+  const coverage=KINDS.filter(k=>k!=='suppliers'&&can(req.user,k)).map(kind=>({kind,label:LABELS[kind],count:new Set(rs.filter(r=>r.kind===kind&&r.submittedData&&periodMatches(r,f)).map(r=>r.schoolId)).size,total:summary.expectedSchools}));
   const dashboard={coverage,pending:coverage.filter(x=>x.total>x.count).map(x=>({label:`${x.label} reports`,count:x.total-x.count,href:`/${x.kind}`})),activity:rs.slice(0,5).map(r=>({title:LABELS[r.kind],detail:`${r.schoolName} · ${r.period}`,date:r.updatedAt,status:r.status}))};
   return {filters:f,schools:ss,allRecords:rs,summary,dashboard};
 }
@@ -82,13 +84,14 @@ async function renderPage(req,res,page,extra={}) {
   const ctx=await context(req);const message=req.session.flash;delete req.session.flash;
   let selected=null;
   if(KINDS.includes(page)&&req.query.id){selected=ctx.allRecords.find(r=>r.id===Number(req.query.id));assertRecord(req.user,selected);if(selected.kind!==page)throw new InputError('Report not found.',404);}
-  let us=[];
+  let us=[],schoolRegister=[];
   if(page==='admin')us=await db.select({id:users.id,username:users.username,displayName:users.displayName,role:users.role,schoolId:users.schoolId,active:users.active,mustChangePassword:users.mustChangePassword}).from(users).orderBy(users.displayName);
+  if(page==='admin')schoolRegister=await db.select().from(schools).orderBy(schools.name);
   const rr=KINDS.includes(page)?ctx.allRecords.filter(r=>r.kind===page&&periodMatches(r,ctx.filters)):ctx.allRecords;
   const nonce=crypto.randomBytes(24).toString('hex');
   const reportFormToken=nonce+'.'+crypto.createHmac('sha256',process.env.SESSION_SECRET).update(req.user.id+':'+nonce).digest('hex');
   const resetLink=req.session.resetLink??null;delete req.session.resetLink;
-  res.render('page',{page,...ctx,records:rr,users:us,selected,reportFormToken,error:message?.kind==='error'?message.message:null,success:message?.kind==='success'?message.message:null,formData:{},resetLink,...extra});
+  res.render('page',{page,...ctx,records:rr,users:us,schoolRegister,selected,reportFormToken,error:message?.kind==='error'?message.message:null,success:message?.kind==='success'?message.message:null,formData:{},resetLink,supplierFields,...extra});
 }
 app.get('/login',(req,res)=>{if(req.user)return res.redirect('/');const m=req.session.flash;delete req.session.flash;res.render('login',{success:m?.kind==='success'?m.message:null});});
 app.post('/login',loginLimiter,async(req,res)=>{
@@ -129,11 +132,13 @@ app.post('/reports/:kind',async(req,res)=>{
   const kind=req.params.kind;assertKind(req.user,kind);
   try {
     const {schoolId,period,data}=validateReport(kind,req.body,req.user);
-    if(!(await allowedSchools(req.user)).some(s=>s.id===schoolId))throw new InputError('This school is not assigned to your account.',403);
+    if(req.user.role!=='admin'&&['teacher','nutrition','finance'].includes(req.user.role)&&req.user.schoolId!==schoolId)throw new InputError('This school is not assigned to your account.',403);
     if(!['draft','submit'].includes(req.body.action))throw new InputError('Choose Save draft or Submit.');
     const status=req.body.action==='submit'?'submitted':'draft';
     const now=new Date();let saved;
     await db.transaction(async tx=>{
+      const [school]=await tx.select({id:schools.id}).from(schools).where(and(eq(schools.id,schoolId),eq(schools.active,true))).for('share');
+      if(!school)throw new InputError('This school is no longer available for reporting.',403);
       if(req.body.id) {
         const id=integer(req.body.id,'Report ID',{min:1,max:2147483647});
         const [current]=await tx.select().from(reports).where(eq(reports.id,id)).for('update');assertRecord(req.user,current);
@@ -146,7 +151,7 @@ app.post('/reports/:kind',async(req,res)=>{
       }else{
         const formToken=String(req.body.formToken??'');const [nonce,signature]=formToken.split('.');
         if(!/^[a-f0-9]{48}$/.test(nonce??'')||!/^[a-f0-9]{64}$/.test(signature??'')||!crypto.timingSafeEqual(Buffer.from(signature),Buffer.from(crypto.createHmac('sha256',process.env.SESSION_SECRET).update(req.user.id+':'+nonce).digest('hex'))))throw new InputError('This form has expired. Reload the page before creating a report.',409);
-        const recordKey=kind==='monitoring'?`monitoring:${req.user.id}:${nonce}`:`${kind}:${schoolId}:${period}`;
+        const recordKey=['monitoring','suppliers'].includes(kind)?`${kind}:${req.user.id}:${nonce}`:`${kind}:${schoolId}:${period}`;
         [saved]=await tx.insert(reports).values({kind,schoolId,authorId:req.user.id,period,recordKey,data,status,submittedData:status==='submitted'?data:null,submittedAt:status==='submitted'?now:null}).returning();
       }
       await tx.insert(reportRevisions).values({reportId:saved.id,version:saved.version,data:saved.data,status:saved.status,actorId:req.user.id});
@@ -176,15 +181,26 @@ app.post('/reports/:id/reopen',admin,async(req,res)=>{
     const version=r.version+1;await tx.update(reports).set({status:'reopened',version,updatedAt:new Date()}).where(eq(reports.id,id));await tx.insert(reportRevisions).values({reportId:id,version,data:r.data,status:'reopened',actorId:req.user.id});await audit(req.user.id,'edit_authorized','report',id,{},tx);
   });flash(req,'success','Editing permission granted. The previous submitted totals remain visible until resubmission.');redirect(req,res,'/admin');
 });
+async function sendExport(req,res,{kind,records,schools,filters,single=false,filename}){
+  const format=req.query.format??'pdf';
+  if(format==='csv')return res.type('csv').attachment(filename+'.csv').send(buildReportCsv(kind,records));
+  if(format!=='pdf')throw new InputError('Choose PDF or CSV.',400);
+  const pdf=await buildReportPdf({kind,records,schools,filters,user:req.user,single});
+  return res.type('pdf').attachment(filename+'.pdf').send(pdf);
+}
 app.get('/exports/monitoring/:id',async(req,res)=>{
+  assertKind(req.user,'monitoring');
   const ctx=await context(req);const r=ctx.allRecords.find(r=>r.id===Number(req.params.id));assertRecord(req.user,r);if(r.kind!=='monitoring'||!r.submittedData)throw new InputError('Submit the monitoring report before exporting.',409);
-  const pdf=await buildReportPdf({kind:'monitoring',records:[r],schools:ctx.schools,filters:{...ctx.filters,month:r.period},user:req.user,single:true});res.type('pdf').attachment(`Annex03-${r.id}.pdf`).send(Buffer.from(pdf));
+  return sendExport(req,res,{kind:'monitoring',records:[r],schools:ctx.schools,filters:{...ctx.filters,month:r.period},single:true,filename:`Annex03-${r.id}`});
 });
 app.get('/exports/:kind',async(req,res)=>{
   const kind=req.params.kind;assertKind(req.user,kind);
-  if(!['admin','officer','nutrition','finance'].includes(req.user.role))throw new InputError('The administrator generates the all-school student report.',403);
-  const ctx=await context(req);const rs=ctx.allRecords.filter(r=>r.kind===kind&&r.submittedData&&periodMatches(r,ctx.filters,{allNutrition:kind==='nutrition'}));
-  const pdf=await buildReportPdf({kind,records:rs,schools:ctx.schools.filter(s=>!ctx.filters.schoolId||s.id===Number(ctx.filters.schoolId)),filters:ctx.filters,user:req.user});res.type('pdf').attachment(`Nutrition-${kind}-${kind==='students'||kind==='nutrition'?ctx.filters.year:ctx.filters.month}.pdf`).send(Buffer.from(pdf));
+  const ctx=await context(req);
+  const records=ctx.allRecords.filter(r=>r.kind===kind&&r.submittedData&&periodMatches(r,ctx.filters,{allNutrition:kind==='nutrition'}));
+  const scopedSchools=new Map(ctx.schools.filter(s=>!ctx.filters.schoolId||s.id===Number(ctx.filters.schoolId)).map(s=>[s.id,s]));
+  for(const r of records)if(!scopedSchools.has(r.schoolId))scopedSchools.set(r.schoolId,{id:r.schoolId,name:r.schoolName,census:r.schoolCensus});
+  const period=['monitoring','expenditure'].includes(kind)?ctx.filters.month:ctx.filters.year;
+  return sendExport(req,res,{kind,records,schools:[...scopedSchools.values()],filters:ctx.filters,filename:`Nutrition-${kind}-${period}`});
 });
 app.post('/account/password',async(req,res)=>{
   try{if(typeof req.body.currentPassword!=='string'||!await bcrypt.compare(req.body.currentPassword,req.user.passwordHash))throw new InputError('The current password is incorrect.');const p=password(req.body.newPassword);if(p!==req.body.confirmPassword)throw new InputError('The new passwords do not match.');
@@ -193,8 +209,28 @@ app.post('/account/password',async(req,res)=>{
   }catch(e){if(e instanceof InputError)return renderPage(req,res.status(e.status),'account',{error:e.message});throw e;}
 });
 app.post('/admin/schools',admin,async(req,res)=>{
-  try{const name=text(req.body.name,'School name',{max:180}),census=text(req.body.census,'Census number',{max:30});if(!/^[A-Za-z0-9-]+$/.test(census))throw new InputError('Census numbers may contain letters, digits and hyphens.');const [s]=await db.insert(schools).values({name,census}).returning();await audit(req.user.id,'school_create','school',s.id);flash(req,'success','School added.');redirect(req,res,'/admin');}
-  catch(e){if(e.code==='23505'||e.cause?.code==='23505')e=new InputError('This school census number already exists.',409);if(e instanceof InputError)return renderPage(req,res.status(e.status),'admin',{error:e.message,formData:req.body});throw e;}
+  try{
+    const name=text(req.body.name,'School name',{max:180}),census=text(req.body.census,'Census number',{max:30});
+    if(!/^[A-Za-z0-9-]+$/.test(census))throw new InputError('Census numbers may contain letters, digits and hyphens.');
+    const action=await db.transaction(async tx=>{
+      const [created]=await tx.insert(schools).values({name,census}).onConflictDoNothing({target:schools.census}).returning();
+      if(created){await audit(req.user.id,'school_create','school',created.id,{},tx);return 'added';}
+      const [restored]=await tx.update(schools).set({name,active:true}).where(and(eq(schools.census,census),eq(schools.active,false))).returning();
+      if(!restored)throw new InputError('This school census number already exists.',409);
+      await audit(req.user.id,'school_restore','school',restored.id,{},tx);
+      return 'restored';
+    });
+    flash(req,'success',`School ${action}.`);redirect(req,res,'/admin');
+  }catch(e){if(e instanceof InputError)return renderPage(req,res.status(e.status),'admin',{error:e.message,formData:req.body});throw e;}
+});
+app.post('/admin/schools/:id/delete',admin,async(req,res)=>{
+  const id=integer(req.params.id,'School ID',{min:1,max:2147483647});
+  await db.transaction(async tx=>{
+    const [removed]=await tx.update(schools).set({active:false}).where(and(eq(schools.id,id),eq(schools.active,true))).returning();
+    if(!removed)throw new InputError('Active school not found.',404);
+    await audit(req.user.id,'school_delete','school',id,{},tx);
+  });
+  flash(req,'success','School removed from the active register. Its report history is retained.');redirect(req,res,'/admin');
 });
 app.post('/admin/users',admin,async(req,res)=>{
   try{const username=text(req.body.username,'Username',{min:3,max:50}).toLowerCase();if(!/^[a-z0-9._-]+$/.test(username))throw new InputError('Use letters, numbers, dots, underscores or hyphens for the username.');const displayName=text(req.body.displayName,'Display name',{max:150}),role=String(req.body.role);if(!['admin','officer','teacher','nutrition','finance'].includes(role))throw new InputError('Select a valid user role.');let schoolId=null;

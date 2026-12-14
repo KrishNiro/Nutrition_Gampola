@@ -1,0 +1,4 @@
+<div class="button-group">
+  <a class="button button-secondary" href="<%= exportPath %>?<%= new URLSearchParams({...exportFilters,format:'pdf'}).toString() %>"><%- include('icon',{name:'download'}) %><%= typeof pdfLabel==='undefined'?'Download PDF':pdfLabel %></a>
+  <a class="button button-secondary" href="<%= exportPath %>?<%= new URLSearchParams({...exportFilters,format:'csv'}).toString() %>"><%- include('icon',{name:'download'}) %>Download CSV</a>
+</div>

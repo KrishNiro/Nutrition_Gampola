@@ -5,13 +5,14 @@
    ['monitoring','/monitoring','Monitoring visits','clipboard',can('monitoring')],
    ['students','/students','Student numbers','users',can('students')],
    ['nutrition','/nutrition','Nutritional status','heart',can('nutrition')],
+   ['suppliers','/suppliers','Suppliers','clipboard',can('suppliers')],
    ['expenditure','/expenditure','Expenditure','wallet',can('expenditure')],
-   ['reports','/reports','Reports & exports','file',['admin','officer','nutrition','finance'].includes(user.role)],
+   ['reports','/reports','Reports & exports','file',true],
  ];
  const roleNames = {admin:'Administrator',officer:'Supervision officer',teacher:'Nutrition teacher',nutrition:'Nutrition officer',finance:'Finance officer'};
  const scopeQuery = new URLSearchParams(Object.entries(filters||{}).filter(([k,v])=>v!==undefined&&v!==null&&v!=='')).toString();
  const querySuffix = scopeQuery ? '?'+scopeQuery : '';
- const pageNames = {dashboard:'Programme overview',monitoring:'Monitoring visits',students:'Student numbers',nutrition:'Nutritional status',expenditure:'Monthly expenditure',reports:'Reports & exports',admin:'Schools & users',account:'My account'};
+ const pageNames = {dashboard:'Programme overview',monitoring:'Monitoring visits',students:'Student numbers',nutrition:'Nutritional status',suppliers:'Suppliers',expenditure:'Monthly expenditure',reports:'Reports & exports',admin:'Schools & users',account:'My account'};
 %>
 <!DOCTYPE html>
 <html lang="en">

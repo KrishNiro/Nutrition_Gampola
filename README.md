@@ -45,11 +45,17 @@ The app stores data in **PostgreSQL**, uses **Drizzle ORM** for application quer
 |---|---|---|
 | Administrator | All four annexes | All active schools in the zone |
 | Supervision officer | Annex 03 | Own monitoring records across permitted schools |
-| Nutrition teacher | Annex 07 | Assigned school |
+| Nutrition teacher | Annex 07, Annex 08, suppliers | Assigned school |
 | Nutrition officer | Annex 08 | Assigned school |
 | Finance officer | Annex 10 | Assigned school |
 
-The approved document leaves Annex 08/10 entry ownership open. They are implemented with separate, explicitly assigned roles; teacher and supervision-officer permissions remain unchanged. Administrators may enter those modules directly. Special education students are counted once, separately from Grades 1–13. Annex 07 uses one school record per reporting year. Historical Annex 03 entry is not enabled; the reporting month comes from the current server date. These operating choices can be changed by revising the corresponding rules in `src/domain.js` and server authorization.
+Teachers use one account for student numbers, BMI measurements and suppliers. Enter one record per supplier and reporting year. The supplier form follows the field order in Book1.xlsx. Use Reports & exports to download the latest submitted data from any authorized module as PDF or CSV.
+
+Administrators manage schools under Schools & users. Deleting a school removes it from active reporting and preserves its historical submissions. Adding the same census number restores the school and its existing assignments.
+
+For an existing installation, run `npm run db:setup` before restarting the app to apply the supplier migration.
+
+Special education students are counted once, separately from Grades 1–13. Annex 07 uses one school record per reporting year. Annex 03 uses the current server month and does not accept historical entry.
 
 ## Set up a real environment
 

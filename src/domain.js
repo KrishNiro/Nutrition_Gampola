@@ -1,7 +1,9 @@
+import { supplierFields } from './supplier-fields.js';
+
 export function calculateBmi(height,weight) { return Number(height)>0 && Number(weight)>0 ? Math.round(Number(weight)/(Number(height)/100)**2*100)/100 : null; }
-export const KINDS = ['monitoring', 'students', 'nutrition', 'expenditure'];
-export const LABELS = {monitoring:'Monitoring Visits',students:'Student Numbers',nutrition:'Nutritional Status',expenditure:'Expenditure'};
-export const ROLES = {admin:KINDS,officer:['monitoring'],teacher:['students'],nutrition:['nutrition'],finance:['expenditure']};
+export const KINDS = ['monitoring', 'students', 'nutrition', 'expenditure', 'suppliers'];
+export const LABELS = {monitoring:'Monitoring Visits',students:'Student Numbers',nutrition:'Nutritional Status',expenditure:'Expenditure',suppliers:'Suppliers'};
+export const ROLES = {admin:KINDS,officer:['monitoring'],teacher:['students','nutrition','suppliers'],nutrition:['nutrition'],finance:['expenditure']};
 export const can = (user,kind) => Boolean(user && ROLES[user.role]?.includes(kind));
 export function localDate(now=new Date()) { return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Colombo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now); }
 export function defaults() { const d=localDate(); return {year:d.slice(0,4),month:d.slice(0,7),term:String(Math.min(3,Math.ceil(Number(d.slice(5,7))/4))),checkpoint:'end',schoolId:''}; }
@@ -75,6 +77,21 @@ export function validateReport(kind,b,user) {
     });
     data={year:Number(y),term,checkpoint,students};period=`${y}-T${term}-${checkpoint}`;
   }
+  if(kind==='suppliers') {
+    period=year();
+    data={};
+    for(const field of supplierFields) {
+      const value=b[field.key];
+      if(field.number) {
+        data[field.key]=draftInt(value,field.label);
+      } else if(field.options) {
+        if(!(draft&&(value===undefined||value===''))&&!field.options.includes(value))throw new InputError('Select Male or Female.');
+        data[field.key]=value??'';
+      } else {
+        data[field.key]=draftText(value,field.label,field.max);
+      }
+    }
+  }
   if(kind==='expenditure') {
     period=String(b.month||b.period||'');if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(period))throw new InputError('Select a valid expenditure month.');
     data={amount:draft&&(b.amount===undefined||b.amount==='')?null:(moneyCents(b.amount)/100).toFixed(2)};
@@ -83,7 +100,7 @@ export function validateReport(kind,b,user) {
 }
 export function periodMatches(r,f,{allNutrition=false}={}) {
   if(f.schoolId && r.schoolId!==Number(f.schoolId))return false;
-  if(r.kind==='students')return r.period===f.year;
+  if(r.kind==='students'||r.kind==='suppliers')return r.period===f.year;
   if(r.kind==='nutrition')return allNutrition?r.period.startsWith(`${f.year}-`):r.period===`${f.year}-T${f.term}-${f.checkpoint}`;
   return r.period===f.month;
 }

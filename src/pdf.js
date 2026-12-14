@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import * as fontkit from 'fontkit';
+import { supplierFields } from './supplier-fields.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MARGIN = 42.52; // 15 mm on every sheet.
@@ -15,6 +16,7 @@ const TITLES = {
   students: ['Student Numbers', 'Annex 07'],
   nutrition: ["Report on Students' Nutritional Status", 'Annex 08'],
   expenditure: ['Monthly Expenditure Summary', 'Annex 10'],
+  suppliers: ['Supplier Register', 'Supplier records'],
 };
 const dataOf = (record) => record.submittedData ?? record.data ?? {};
 const revisionOf = (record) => record.submittedVersion ?? record.version ?? 1;
@@ -411,6 +413,15 @@ function expenditure(ctx, records, schools, filters) {
 }
 
 /** Build an annex report from records already scoped and authorized by the caller. */
+function suppliers(ctx, records, schools, filters) {
+  ctx.newPage(`Reporting year: ${value(filters.year || records[0]?.period)}    Education Zone: Gampola`);
+  if (!records.length) return ctx.paragraph('No submitted records for the selected scope.');
+  const fields = [...supplierFields, { label: 'School' }];
+  const proportions = [.17, .105, .125, .105, .10, .07, .08, .10, .145];
+  ctx.table(fields.map((field, i) => ({ label: field.label, width: ctx.contentWidth * proportions[i] })),
+    records.map(r => [...supplierFields.map(field => dataOf(r)[field.key]), schoolName(r, schools)]));
+}
+
 export async function buildReportPdf({ kind, records = [], schools = [], filters = {}, user = {}, single = false } = {}) {
   if (!Object.hasOwn(TITLES, kind)) throw new TypeError('Unknown report kind.');
   const pdf = await PDFDocument.create();
@@ -431,6 +442,7 @@ export async function buildReportPdf({ kind, records = [], schools = [], filters
   if (kind === 'students') students(ctx, selected, schools, filters);
   if (kind === 'nutrition') nutrition(ctx, selected, schools, filters);
   if (kind === 'expenditure') expenditure(ctx, selected, schools, filters);
+  if (kind === 'suppliers') suppliers(ctx, selected, schools, filters);
   ctx.footer();
   return Buffer.from(await pdf.save());
 }

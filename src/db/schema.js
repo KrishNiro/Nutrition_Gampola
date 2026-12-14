@@ -45,7 +45,7 @@ export const reports = pgTable('reports', {
   createdAt: time('created_at').notNull().defaultNow(),
   updatedAt: time('updated_at').notNull().defaultNow(),
 }, (table) => [
-  check('reports_kind_check', sql`${table.kind} in ('monitoring', 'students', 'nutrition', 'expenditure')`),
+  check('reports_kind_check', sql`${table.kind} in ('monitoring', 'students', 'nutrition', 'expenditure', 'suppliers')`),
   check('reports_status_check', sql`${table.status} in ('draft', 'submitted', 'edit_requested', 'reopened')`),
   check('reports_version_check', sql`${table.version} > 0`),
   check('reports_data_object_check', sql`jsonb_typeof(${table.data}) = 'object'`),
