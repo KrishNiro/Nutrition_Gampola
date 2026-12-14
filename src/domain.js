@@ -3,13 +3,15 @@ import { supplierFields } from './supplier-fields.js';
 export function calculateBmi(height,weight) { return Number(height)>0 && Number(weight)>0 ? Math.round(Number(weight)/(Number(height)/100)**2*100)/100 : null; }
 export const KINDS = ['monitoring', 'students', 'nutrition', 'expenditure', 'suppliers'];
 export const LABELS = {monitoring:'Monitoring Visits',students:'Student Numbers',nutrition:'Nutritional Status',expenditure:'Expenditure',suppliers:'Suppliers'};
-export const ROLES = {admin:KINDS,officer:['monitoring'],teacher:['students','nutrition','suppliers'],nutrition:['nutrition'],finance:['expenditure']};
+export const ROLES = {admin:KINDS,officer:['monitoring'],teacher:['students','nutrition','suppliers','expenditure'],nutrition:['nutrition'],finance:['expenditure']};
 export const can = (user,kind) => Boolean(user && ROLES[user.role]?.includes(kind));
 export function localDate(now=new Date()) { return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Colombo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now); }
 export function defaults() { const d=localDate(); return {year:d.slice(0,4),month:d.slice(0,7),term:String(Math.min(3,Math.ceil(Number(d.slice(5,7))/4))),checkpoint:'end',schoolId:''}; }
+const monthPattern = /^20\d{2}-(0[1-9]|1[0-2])$/;
+
 export function filtersFrom(input={}) {
   const d=defaults();
-  return {year:/^20\d{2}$/.test(String(input.year))?String(input.year):d.year,month:/^20\d{2}-(0[1-9]|1[0-2])$/.test(String(input.month))?String(input.month):d.month,term:['1','2','3'].includes(String(input.term))?String(input.term):d.term,checkpoint:['start','end'].includes(input.checkpoint)?input.checkpoint:'end',schoolId:/^[1-9]\d*$/.test(String(input.schoolId))?String(input.schoolId):''};
+  return {year:/^20\d{2}$/.test(String(input.year))?String(input.year):monthPattern.test(String(input.month))?String(input.month).slice(0,4):d.year,month:monthPattern.test(String(input.month))?String(input.month):d.month,archive:input.archive==='1'?'1':'',term:['1','2','3'].includes(String(input.term))?String(input.term):d.term,checkpoint:['start','end'].includes(input.checkpoint)?input.checkpoint:'end',schoolId:/^[1-9]\d*$/.test(String(input.schoolId))?String(input.schoolId):''};
 }
 export class InputError extends Error { constructor(message,status=422) {super(message);this.status=status;} }
 export function text(v,name,{min=1,max=200,optional=false}={}) {
@@ -43,14 +45,19 @@ export function validateReport(kind,b,user) {
   const draftText=(v,name,max)=>text(v,name,{max,optional:draft});
   const draftInt=(v,name,opts={})=>draft&&(v===undefined||v==='')?null:integer(v,name,opts);
   const year=()=>String(integer(b.year||b.period,'Reporting year',{min:2000,max:2099}));
+  const month=()=>{
+    if(typeof b.month!=='string'||!monthPattern.test(b.month))throw new InputError('Select a valid reporting year and month.');
+    return b.month;
+  };
+  const monthlyOrArchived=()=>!b.month&&b.id?year():month();
   if(kind==='monitoring') {
-    data={visitDate:draft&&!b.visitDate?'':validDate(b.visitDate,'Visit date'),term:integer(b.term,'School term',{min:1,max:3}),officerName:user.displayName};
+    data={visitDate:draft&&!b.visitDate?'':validDate(b.visitDate,'Visit date'),officerName:user.displayName};
     for(const [k,label] of Object.entries({filesObservation:'File maintenance',studentAccuracy:'Student number accuracy',mealQuality:'Meal provision',healthyEnvironment:'Healthy environment',sanitation:'Water and sanitation',instructions:'Instructions to principal'}))data[k]=draftText(b[k],label,5000);
-    period=localDate().slice(0,7);
-    if(data.visitDate && data.visitDate.slice(0,7)!==period)throw new InputError('Monitoring visits must be recorded for the current reporting month. Historical entry is not enabled.');
+    period=month();
+    if(data.visitDate && data.visitDate.slice(0,7)!==period)throw new InputError('The visit date must fall in the selected reporting month.');
   }
   if(kind==='students') {
-    period=year();const phone=draftText(b.phone,'Telephone number',30).replace(/[\s()-]/g,'');
+    period=monthlyOrArchived();const phone=draftText(b.phone,'Telephone number',30).replace(/[\s()-]/g,'');
     if((phone||!draft)&&!/^(0\d{9}|\+94\d{9})$/.test(phone))throw new InputError('Use a 10-digit Sri Lankan telephone number beginning with 0, or +94 followed by 9 digits.');
     data={officerName:draftText(b.officerName,'Programme officer',150),phone,monitoringOfficer:draftText(b.monitoringOfficer,'Monitoring officer',150),rows:[]};
     const supplied=Array.isArray(b.rows)?Object.fromEntries(b.rows.map(r=>[String(r.grade),r])):(b.rows??{});
@@ -78,7 +85,7 @@ export function validateReport(kind,b,user) {
     data={year:Number(y),term,checkpoint,students};period=`${y}-T${term}-${checkpoint}`;
   }
   if(kind==='suppliers') {
-    period=year();
+    period=monthlyOrArchived();
     data={};
     for(const field of supplierFields) {
       const value=b[field.key];
@@ -93,14 +100,14 @@ export function validateReport(kind,b,user) {
     }
   }
   if(kind==='expenditure') {
-    period=String(b.month||b.period||'');if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(period))throw new InputError('Select a valid expenditure month.');
+    period=month();
     data={amount:draft&&(b.amount===undefined||b.amount==='')?null:(moneyCents(b.amount)/100).toFixed(2)};
   }
   return {schoolId,period,data};
 }
 export function periodMatches(r,f,{allNutrition=false}={}) {
   if(f.schoolId && r.schoolId!==Number(f.schoolId))return false;
-  if(r.kind==='students'||r.kind==='suppliers')return r.period===f.year;
+  if(r.kind==='students'||r.kind==='suppliers')return r.period===(f.archive==='1'?f.month.slice(0,4):f.month);
   if(r.kind==='nutrition')return allNutrition?r.period.startsWith(`${f.year}-`):r.period===`${f.year}-T${f.term}-${f.checkpoint}`;
   return r.period===f.month;
 }

@@ -29,7 +29,7 @@ The local helper requires Node.js 22 or later and PostgreSQL 16 or later. It det
 
 - Persistent, role-scoped summary: school reporting, girls/boys/student totals, monitoring visits, measurement completion and expenditure. The summary stays visible while the main content scrolls and refreshes with HTMX every 60 seconds.
 - A responsive navy dashboard, school/year/month/term filters, reporting coverage, pending submissions and recent activity.
-- Annex 03 monitoring visits, with officer identity and reporting month set by the server in Asia/Colombo time. Officers see their own records.
+- Annex 03 monitoring visits, with officer identity, a selected reporting month and one JPEG or PNG photo per submitted visit. Officers see their own records, and the photo is included in the PDF.
 - Annex 07 girls/boys counts for Grades 1–13 plus a separate special education category. Teachers are limited to their assigned school. A submitted report is locked until an administrator authorizes correction.
 - Annex 08 school rosters and term start/end measurements. Completion uses the eligible roster for that checkpoint, not an assumed student count. No clinical diagnosis is calculated.
 - Annex 10 expenditure recorded against the month it relates to, with exact two-decimal currency validation.
@@ -45,17 +45,17 @@ The app stores data in **PostgreSQL**, uses **Drizzle ORM** for application quer
 |---|---|---|
 | Administrator | All four annexes | All active schools in the zone |
 | Supervision officer | Annex 03 | Own monitoring records across permitted schools |
-| Nutrition teacher | Annex 07, Annex 08, suppliers | Assigned school |
+| Nutrition teacher | Annex 07, Annex 08, Annex 10, suppliers | Assigned school |
 | Nutrition officer | Annex 08 | Assigned school |
 | Finance officer | Annex 10 | Assigned school |
 
-Teachers use one account for student numbers, BMI measurements and suppliers. Enter one record per supplier and reporting year. The supplier form follows the field order in Book1.xlsx. Use Reports & exports to download the latest submitted data from any authorized module as PDF or CSV.
+Teachers use one account for student numbers, BMI measurements, monthly expenditure and suppliers. Enter one supplier record per supplier and reporting month. The supplier form follows the field order in Book1.xlsx. Use Reports & exports to download the latest submitted data from any authorized module as PDF or CSV.
 
 Administrators manage schools under Schools & users. Deleting a school removes it from active reporting and preserves its historical submissions. Adding the same census number restores the school and its existing assignments.
 
-For an existing installation, run `npm run db:setup` before restarting the app to apply the supplier migration.
+For an existing installation, run `npm run db:setup` before restarting the app to apply the database migrations.
 
-Special education students are counted once, separately from Grades 1–13. Annex 07 uses one school record per reporting year. Annex 03 uses the current server month and does not accept historical entry.
+Special education students are counted once, separately from Grades 1–13. Student numbers, suppliers, expenditure and monitoring use a reporting month and year. BMI uses the reporting year, school term and start/end measurement point. Select Archived annual records to view and export older annual student or supplier reports.
 
 ## Set up a real environment
 

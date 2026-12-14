@@ -1,7 +1,14 @@
 <form class="filter-bar" method="get" action="<%= page==='dashboard'?'/':'/'+page %>">
- <label><span>Reporting year</span><input type="number" name="year" value="<%= filters.year %>" min="2000" max="2099" required aria-label="Reporting year"></label>
- <label><span>Visits & expenditure</span><input type="month" name="month" value="<%= filters.month %>" required aria-label="Visits and expenditure month"></label>
- <label><span>Measurement point</span><div class="joined-fields"><select name="term" aria-label="School term"><% for(let t=1;t<=3;t++){ %><option value="<%= t %>" <%= Number(filters.term)===t?'selected':'' %>>Term <%= t %></option><% } %></select><select name="checkpoint" aria-label="Measurement checkpoint"><option value="start" <%= filters.checkpoint==='start'?'selected':'' %>>Start</option><option value="end" <%= filters.checkpoint==='end'?'selected':'' %>>End</option></select></div></label>
+ <% if(['nutrition','dashboard','reports'].includes(page)&&can('nutrition')){ %>
+ <label><span>BMI reporting year</span><input type="number" name="year" value="<%= filters.year %>" min="2000" max="2099" required aria-label="Reporting year"></label>
+ <label><span>BMI measurement point</span><div class="joined-fields"><select name="term" aria-label="School term"><% for(let t=1;t<=3;t++){ %><option value="<%= t %>" <%= Number(filters.term)===t?'selected':'' %>>Term <%= t %></option><% } %></select><select name="checkpoint" aria-label="Measurement checkpoint"><option value="start" <%= filters.checkpoint==='start'?'selected':'' %>>Start</option><option value="end" <%= filters.checkpoint==='end'?'selected':'' %>>End</option></select></div></label>
+ <% } %>
+ <% if(page!=='nutrition'){ %>
+ <label><span>Reporting month</span><input type="month" name="month" value="<%= filters.month %>" required aria-label="Reporting month"></label>
+ <% } %>
+ <% if(['students','suppliers','reports'].includes(page)&&(can('students')||can('suppliers'))){ %>
+ <label><span>Student and supplier records</span><select name="archive"><option value="">Monthly</option><option value="1" <%= filters.archive==='1'?'selected':'' %>>Archived annual records</option></select><small>Annual archives use the year of the selected month.</small></label>
+ <% } %>
  <label class="school-filter"><span>School scope</span><select name="schoolId" aria-label="School scope"><% if(!user.schoolId){ %><option value="">All permitted schools</option><% } %><% for(const school of schools||[]){ %><option value="<%= school.id %>" <%= String(filters.schoolId||user.schoolId||'')===String(school.id)?'selected':'' %>><%= school.name %></option><% } %></select></label>
  <button type="submit" class="button button-filter"><%- include('icon',{name:'refresh'}) %><span>Apply</span></button>
 </form>

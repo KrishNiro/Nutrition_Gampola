@@ -1,0 +1,5 @@
+<% if(allowArchive && selected?.period.length===4){ %>
+  <label class="field"><span>Archived reporting year</span><input name="year" value="<%= selected.period %>" readonly></label>
+<% } else { %>
+  <label class="field"><span>Reporting month <b>*</b></span><input type="month" name="month" value="<%= selected?.period||f.month||filters.month %>" required <%= selected?'readonly':'' %>></label>
+<% } %>

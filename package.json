@@ -28,8 +28,10 @@
     "fontkit": "^3.0.0",
     "helmet": "^9.0.0",
     "htmx.org": "^2.0.11",
+    "multer": "^2.5.0",
     "pdf-lib": "^1.17.1",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "supertest": "^7.3.2"

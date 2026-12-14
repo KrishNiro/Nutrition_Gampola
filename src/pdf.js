@@ -238,21 +238,21 @@ function recordProvenance(r) {
 }
 function schoolName(r, schools) { return r.schoolName || schools.find((s) => Number(s.id) === Number(r.schoolId))?.name || `School ${r.schoolId}`; }
 
-function monitoring(ctx, records, schools, filters, single) {
+async function monitoring(ctx, records, schools, filters, single, readPhoto) {
   if (!single) {
     ctx.newPage(`Education Zone: Gampola    Reporting month: ${value(filters.month || records[0]?.period)}`);
     ctx.paragraph(`${records.length} submitted visits from ${new Set(records.map((r) => r.schoolId)).size} schools. Each visit is followed by its complete observations and signature spaces.`, { gap: 10 });
     if (!records.length) return ctx.paragraph('No submitted records for the selected scope.');
-    const widths = [ctx.contentWidth * .34, ctx.contentWidth * .28, ctx.contentWidth * .14, ctx.contentWidth * .08, ctx.contentWidth * .16];
-    ctx.table(['School', 'Officer', 'Visit date', 'Term', 'Report / revision'].map((label, i) => ({ label, width: widths[i] })), records.map((r) => {
-      const d = dataOf(r); return [schoolName(r, schools), d.officerName || r.authorName, d.visitDate, d.term, `${r.id} / ${revisionOf(r)}`];
+    const widths = [ctx.contentWidth * .38, ctx.contentWidth * .30, ctx.contentWidth * .16, ctx.contentWidth * .16];
+    ctx.table(['School', 'Officer', 'Visit date', 'Report / revision'].map((label, i) => ({ label, width: widths[i] })), records.map((r) => {
+      const d = dataOf(r); return [schoolName(r, schools), d.officerName || r.authorName, d.visitDate, `${r.id} / ${revisionOf(r)}`];
     }));
   }
   if (!records.length && single) { ctx.newPage('Education Zone: Gampola'); ctx.paragraph('No submitted records for the selected scope.'); }
   for (const r of records) {
     const d = dataOf(r);
     ctx.newPage(`${schoolName(r, schools)}    Reporting month: ${value(r.period)}`);
-    ctx.paragraph(`Officer: ${value(d.officerName || r.authorName)}    Education Zone: Gampola    School term: ${value(d.term)}    Visit date: ${value(d.visitDate)}`);
+    ctx.paragraph(`Officer: ${value(d.officerName || r.authorName)}    Education Zone: Gampola    Visit date: ${value(d.visitDate)}`);
     ctx.paragraph(recordProvenance(r), { size: 7.5, color: C.muted, gap: 10 });
     const labels = [
       ['Maintenance of files', d.filesObservation],
@@ -264,6 +264,15 @@ function monitoring(ctx, records, schools, filters, single) {
     ];
     ctx.table([{ label: 'Recommendations and observations', width: 205 }, { label: 'Officer’s observations', width: ctx.contentWidth - 205 }], labels, { fontSize: 9, rowMin: 28 });
     ctx.signatures(["Officer's signature", 'Official stamp']);
+    if (d.photoId && readPhoto) {
+      const photo = await readPhoto(d.photoId);
+      if (photo) {
+        ctx.newPage(`${schoolName(r, schools)}    Visit date: ${value(d.visitDate)}    Report ${r.id} — Visit photo`);
+        const image = await ctx.pdf.embedJpg(Uint8Array.from(photo));
+        const size = image.scaleToFit(ctx.contentWidth, ctx.y - MARGIN - 24);
+        ctx.page.drawImage(image, { ...size, x: MARGIN + (ctx.contentWidth - size.width) / 2, y: ctx.y - size.height });
+      }
+    }
   }
 }
 
@@ -290,9 +299,13 @@ function studentsHeader(columns) {
   };
 }
 
+function periodLabel(filters, records) {
+  return filters.archive==='1' ? filters.month?.slice(0,4) : (filters.month || records[0]?.period || filters.year);
+}
+
 function students(ctx, records, schools, filters) {
   const selectedSchools = schoolScope(schools, records, filters); const latest = latestBySchool(records);
-  ctx.newPage(`Province: Central    District: Kandy    Education Zone: Gampola    Year: ${value(filters.year || yearOf(records[0] || {}))}`);
+  ctx.newPage(`Province: Central    District: Kandy    Education Zone: Gampola    Reporting period: ${value(periodLabel(filters, records))}`);
   ctx.paragraph('G = Girls    B = Boys. Special education students are counted once, separately from Grades 1–13. Totals include submitted schools only.', { size: 8.5 });
   if (!records.length) return ctx.paragraph('No submitted records for the selected scope.');
   ctx.paragraph(`${latest.size} schools submitted of ${selectedSchools.length} schools in scope. Programme officer names and telephone numbers are listed after the main table.`, { size: 8.5, gap: 11 });
@@ -414,7 +427,7 @@ function expenditure(ctx, records, schools, filters) {
 
 /** Build an annex report from records already scoped and authorized by the caller. */
 function suppliers(ctx, records, schools, filters) {
-  ctx.newPage(`Reporting year: ${value(filters.year || records[0]?.period)}    Education Zone: Gampola`);
+  ctx.newPage(`Reporting period: ${value(periodLabel(filters, records))}    Education Zone: Gampola`);
   if (!records.length) return ctx.paragraph('No submitted records for the selected scope.');
   const fields = [...supplierFields, { label: 'School' }];
   const proportions = [.17, .105, .125, .105, .10, .07, .08, .10, .145];
@@ -422,7 +435,7 @@ function suppliers(ctx, records, schools, filters) {
     records.map(r => [...supplierFields.map(field => dataOf(r)[field.key]), schoolName(r, schools)]));
 }
 
-export async function buildReportPdf({ kind, records = [], schools = [], filters = {}, user = {}, single = false } = {}) {
+export async function buildReportPdf({ kind, records = [], schools = [], filters = {}, user = {}, single = false, readPhoto } = {}) {
   if (!Object.hasOwn(TITLES, kind)) throw new TypeError('Unknown report kind.');
   const pdf = await PDFDocument.create();
   pdf.setTitle(`NUTRITION ZEO – Gampola: ${TITLES[kind][0]}`);
@@ -438,7 +451,7 @@ export async function buildReportPdf({ kind, records = [], schools = [], filters
   const pageSize = kind === 'students' ? A3_LANDSCAPE : kind === 'expenditure' ? A4 : A4_LANDSCAPE;
   const ctx = new ReportCanvas(pdf, fonts, images, kind, filters, user, pageSize);
   const selected = records.filter((r) => !r.kind || r.kind === kind);
-  if (kind === 'monitoring') monitoring(ctx, selected, schools, filters, single);
+  if (kind === 'monitoring') await monitoring(ctx, selected, schools, filters, single, readPhoto);
   if (kind === 'students') students(ctx, selected, schools, filters);
   if (kind === 'nutrition') nutrition(ctx, selected, schools, filters);
   if (kind === 'expenditure') expenditure(ctx, selected, schools, filters);

@@ -5,6 +5,8 @@ import connectPgSimple from 'connect-pg-simple';
 import helmet from 'helmet';
 import {rateLimit} from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
+import multer from 'multer';
+import sharp from 'sharp';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -33,14 +35,17 @@ app.get('/vendor/htmx.min.js',(_req,res)=>res.sendFile(path.join(root,'node_modu
 app.get('/health',async(_req,res)=>{try{await db.execute(sql`select 1`);res.json({status:'ok'});}catch{res.status(503).json({status:'unavailable'});}});
 app.use(express.urlencoded({extended:true,limit:'2mb',parameterLimit:20000,depth:8}));
 app.use(session({name:'nutrition.sid',store:new PgStore({pool,tableName:'session',createTableIfMissing:true,pruneSessionInterval:900}),secret:process.env.SESSION_SECRET,resave:false,saveUninitialized:false,cookie:{httpOnly:true,sameSite:'lax',secure:production,maxAge:8*60*60*1000}}));
+function verifyCsrf(req,res,next){
+  const supplied=req.body?._csrf||req.get('X-CSRF-Token');const actual=req.session.csrfToken;
+  if(typeof supplied!=='string'||Buffer.byteLength(supplied)!==actual.length||!crypto.timingSafeEqual(Buffer.from(supplied),Buffer.from(actual)))return res.status(403).send('Your form expired. Reload the page and try again.');
+  if(req.get('Origin')) {try {if(new URL(req.get('Origin')).host!==req.get('host'))return res.status(403).send('This request origin is not allowed.');}catch{return res.status(403).send('Invalid request origin.');}}
+  next();
+}
+const isMonitoringUpload=req=>req.method==='POST'&&/^\/reports\/monitoring\/?$/i.test(req.path)&&req.is('multipart/form-data');
 app.use((req,res,next)=>{
   res.set('Cache-Control','no-store');
   req.session.csrfToken??=crypto.randomBytes(32).toString('hex');
-  if(['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-    const supplied=req.body?._csrf||req.get('X-CSRF-Token');const actual=req.session.csrfToken;
-    if(typeof supplied!=='string'||supplied.length!==actual.length||!crypto.timingSafeEqual(Buffer.from(supplied),Buffer.from(actual)))return res.status(403).send('Your form expired. Reload the page and try again.');
-    if(req.get('Origin')) {try {if(new URL(req.get('Origin')).host!==req.get('host'))return res.status(403).send('This request origin is not allowed.');}catch{return res.status(403).send('Invalid request origin.');}}
-  }
+  if(['POST','PUT','PATCH','DELETE'].includes(req.method)&&!isMonitoringUpload(req))return verifyCsrf(req,res,next);
   next();
 });
 app.use(async(req,res,next)=>{
@@ -128,6 +133,48 @@ app.get('/reports',(req,res)=>renderPage(req,res,'reports'));
 app.get('/admin',admin,(req,res)=>renderPage(req,res,'admin'));
 app.get('/account',(req,res)=>renderPage(req,res,'account'));
 
+const uploadPhoto=multer({limits:{fileSize:5*1024*1024,files:1,fields:20,fieldSize:20000,parts:22}}).single('photo');
+app.post('/reports/monitoring',(req,res,next)=>{
+  if(!isMonitoringUpload(req))return next();
+  assertKind(req.user,'monitoring');
+  uploadPhoto(req,res,error=>{
+    if(error)return next(new InputError('Upload one JPEG or PNG photo up to 5 MB.'));
+    verifyCsrf(req,res,next);
+  });
+});
+async function preparePhoto(file){
+  if(!file)return null;
+  try{
+    const image=sharp(file.buffer,{limitInputPixels:40_000_000});
+    const {format}=await image.metadata();
+    if(!['jpeg','png'].includes(format))throw new Error('Unsupported format');
+    return await image.rotate().resize({width:1600,height:1600,fit:'inside',withoutEnlargement:true}).flatten({background:'#ffffff'}).jpeg({quality:82}).toBuffer();
+  }catch{throw new InputError('Choose a valid JPEG or PNG photo.');}
+}
+async function saveMonitoringPhoto(tx,data,jpeg,previous,status){
+  if(jpeg){
+    const id=crypto.randomUUID();
+    await tx.execute(sql`insert into monitoring_photos (id,jpeg) values (${id},${jpeg})`);
+    data.photoId=id;
+  }else if(previous?.photoId){
+    data.photoId=previous.photoId;
+  }
+  if(!data.photoId&&status==='submitted')throw new InputError('Attach one photo before submitting the supervision report.');
+}
+async function readMonitoringPhoto(id){
+  const {rows}=await db.execute(sql`select jpeg from monitoring_photos where id=${id}`);
+  return rows[0]?.jpeg;
+}
+app.get('/reports/monitoring/:id/photo',async(req,res)=>{
+  const id=integer(req.params.id,'Report ID',{min:1,max:2147483647});
+  const [record]=await db.select().from(reports).where(and(eq(reports.id,id),eq(reports.kind,'monitoring')));
+  assertRecord(req.user,record);
+  const photoId=record.data.photoId;
+  const photo=photoId&&await readMonitoringPhoto(photoId);
+  if(!photo)throw new InputError('Photo not found.',404);
+  res.type('jpg').send(photo);
+});
+
 app.post('/reports/:kind',async(req,res)=>{
   const kind=req.params.kind;assertKind(req.user,kind);
   try {
@@ -135,6 +182,7 @@ app.post('/reports/:kind',async(req,res)=>{
     if(req.user.role!=='admin'&&['teacher','nutrition','finance'].includes(req.user.role)&&req.user.schoolId!==schoolId)throw new InputError('This school is not assigned to your account.',403);
     if(!['draft','submit'].includes(req.body.action))throw new InputError('Choose Save draft or Submit.');
     const status=req.body.action==='submit'?'submitted':'draft';
+    const jpeg=kind==='monitoring'?await preparePhoto(req.file):null;
     const now=new Date();let saved;
     await db.transaction(async tx=>{
       const [school]=await tx.select({id:schools.id}).from(schools).where(and(eq(schools.id,schoolId),eq(schools.active,true))).for('share');
@@ -145,20 +193,24 @@ app.post('/reports/:kind',async(req,res)=>{
         if(current.kind!==kind ||current.schoolId!==schoolId||current.period!==period)throw new InputError('The report school, type and reporting period cannot be changed.');
         if(['submitted','edit_requested'].includes(current.status))throw new InputError('This report is locked. Request administrator permission to edit.',409);
         if(integer(req.body.version,'Report version',{min:1})!==current.version)throw new InputError('This report changed in another window. Reload it before saving.',409);
-        if(kind==='monitoring')data.officerName=current.data.officerName;
+        if(kind==='monitoring'){
+          data.officerName=current.data.officerName;
+          await saveMonitoringPhoto(tx,data,jpeg,current.data,status);
+        }
         const version=current.version+1;
         [saved]=await tx.update(reports).set({data,status,version,updatedAt:now,editReason:null,...(status==='submitted'?{submittedData:data,submittedAt:now}:{})}).where(eq(reports.id,id)).returning();
       }else{
         const formToken=String(req.body.formToken??'');const [nonce,signature]=formToken.split('.');
         if(!/^[a-f0-9]{48}$/.test(nonce??'')||!/^[a-f0-9]{64}$/.test(signature??'')||!crypto.timingSafeEqual(Buffer.from(signature),Buffer.from(crypto.createHmac('sha256',process.env.SESSION_SECRET).update(req.user.id+':'+nonce).digest('hex'))))throw new InputError('This form has expired. Reload the page before creating a report.',409);
         const recordKey=['monitoring','suppliers'].includes(kind)?`${kind}:${req.user.id}:${nonce}`:`${kind}:${schoolId}:${period}`;
+        if(kind==='monitoring')await saveMonitoringPhoto(tx,data,jpeg,null,status);
         [saved]=await tx.insert(reports).values({kind,schoolId,authorId:req.user.id,period,recordKey,data,status,submittedData:status==='submitted'?data:null,submittedAt:status==='submitted'?now:null}).returning();
       }
       await tx.insert(reportRevisions).values({reportId:saved.id,version:saved.version,data:saved.data,status:saved.status,actorId:req.user.id});
       await audit(req.user.id,status==='submitted'?'report_submit':'report_draft','report',saved.id,{kind,version:saved.version},tx);
     });
     flash(req,'success',status==='submitted'?'Submitted successfully.':'Draft saved.');res.set('HX-Trigger','reportChanged');
-    const params=new URLSearchParams({id:String(saved.id),year:saved.period.slice(0,4),month:kind==='monitoring'||kind==='expenditure'?saved.period:defaults().month,term:String(data.term??defaults().term),checkpoint:data.checkpoint??'end',schoolId:String(schoolId)});
+    const params=new URLSearchParams({id:String(saved.id),year:saved.period.slice(0,4),month:/^20\d{2}-\d{2}$/.test(saved.period)?saved.period:saved.period.length===4?saved.period+defaults().month.slice(4):defaults().month,archive:saved.period.length===4?'1':'',term:String(data.term??defaults().term),checkpoint:data.checkpoint??'end',schoolId:String(schoolId)});
     redirect(req,res,`/${kind}?${params}`);
   }catch(e){
     if(e.code==='23505'||e.cause?.code==='23505')e=new InputError('A report already exists for this school and reporting period. Open the existing record to continue.',409);
@@ -185,7 +237,7 @@ async function sendExport(req,res,{kind,records,schools,filters,single=false,fil
   const format=req.query.format??'pdf';
   if(format==='csv')return res.type('csv').attachment(filename+'.csv').send(buildReportCsv(kind,records));
   if(format!=='pdf')throw new InputError('Choose PDF or CSV.',400);
-  const pdf=await buildReportPdf({kind,records,schools,filters,user:req.user,single});
+  const pdf=await buildReportPdf({kind,records,schools,filters,user:req.user,single,readPhoto:readMonitoringPhoto});
   return res.type('pdf').attachment(filename+'.pdf').send(pdf);
 }
 app.get('/exports/monitoring/:id',async(req,res)=>{
@@ -199,7 +251,7 @@ app.get('/exports/:kind',async(req,res)=>{
   const records=ctx.allRecords.filter(r=>r.kind===kind&&r.submittedData&&periodMatches(r,ctx.filters,{allNutrition:kind==='nutrition'}));
   const scopedSchools=new Map(ctx.schools.filter(s=>!ctx.filters.schoolId||s.id===Number(ctx.filters.schoolId)).map(s=>[s.id,s]));
   for(const r of records)if(!scopedSchools.has(r.schoolId))scopedSchools.set(r.schoolId,{id:r.schoolId,name:r.schoolName,census:r.schoolCensus});
-  const period=['monitoring','expenditure'].includes(kind)?ctx.filters.month:ctx.filters.year;
+  const period=kind==='nutrition'?ctx.filters.year:ctx.filters.archive==='1'&&['students','suppliers'].includes(kind)?ctx.filters.month.slice(0,4):ctx.filters.month;
   return sendExport(req,res,{kind,records,schools:[...scopedSchools.values()],filters:ctx.filters,filename:`Nutrition-${kind}-${period}`});
 });
 app.post('/account/password',async(req,res)=>{

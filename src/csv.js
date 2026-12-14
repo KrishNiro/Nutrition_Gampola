@@ -2,8 +2,8 @@ import { supplierFields } from './supplier-fields.js';
 
 const formats = {
   monitoring: {
-    headers: ['Visit date', 'Term', 'Officer', 'File maintenance', 'Student number accuracy', 'Meal provision', 'Healthy environment', 'Water and sanitation', 'Instructions to principal'],
-    rows: d => [[d.visitDate, d.term, d.officerName, d.filesObservation, d.studentAccuracy, d.mealQuality, d.healthyEnvironment, d.sanitation, d.instructions]],
+    headers: ['Visit date', 'Officer', 'File maintenance', 'Student number accuracy', 'Meal provision', 'Healthy environment', 'Water and sanitation', 'Instructions to principal', 'Photo attached'],
+    rows: d => [[d.visitDate, d.officerName, d.filesObservation, d.studentAccuracy, d.mealQuality, d.healthyEnvironment, d.sanitation, d.instructions, d.photoId ? 'Yes' : 'No']],
   },
   students: {
     headers: ['Grade', 'Girls', 'Boys', 'Total', 'Programme officer', 'Telephone', 'Monitoring officer'],
