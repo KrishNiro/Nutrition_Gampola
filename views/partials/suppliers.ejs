@@ -24,7 +24,7 @@
         <%- include('form-school',{f}) %>
         <%- include('report-month',{f,allowArchive:true}) %>
         <% for(const field of supplierFields){ %>
-          <label class="field"><span><%= field.label %> <b>*</b></span>
+          <label class="field"><span><%= field.label %><% if(!field.phone){ %> <b>*</b><% } %></span>
             <% if(field.options){ %>
               <select name="<%= field.key %>" required>
                 <option value="">Select</option>
@@ -32,6 +32,8 @@
               </select>
             <% } else if(field.number){ %>
               <input type="number" min="0" max="100000" step="1" name="<%= field.key %>" value="<%= f[field.key]??'' %>" required>
+            <% } else if(field.phone){ %>
+              <input type="tel" name="<%= field.key %>" maxlength="32" value="<%= f[field.key]??'' %>" placeholder="e.g. 077 123 4567">
             <% } else { %>
               <input name="<%= field.key %>" maxlength="<%= field.max %>" value="<%= f[field.key]??'' %>" required autocomplete="off">
             <% } %>

@@ -430,8 +430,9 @@ function suppliers(ctx, records, schools, filters) {
   ctx.newPage(`Reporting period: ${value(periodLabel(filters, records))}    Education Zone: Gampola`);
   if (!records.length) return ctx.paragraph('No submitted records for the selected scope.');
   const fields = [...supplierFields, { label: 'School' }];
-  const proportions = [.17, .105, .125, .105, .10, .07, .08, .10, .145];
-  ctx.table(fields.map((field, i) => ({ label: field.label, width: ctx.contentWidth * proportions[i] })),
+  const widths = [104, 66, 78, 57, 54, 44, 51, 59, 79, 79, 86];
+  const scale = ctx.contentWidth / widths.reduce((total, width) => total + width, 0);
+  ctx.table(fields.map((field, i) => ({ label: field.label, width: widths[i] * scale })),
     records.map(r => [...supplierFields.map(field => dataOf(r)[field.key]), schoolName(r, schools)]));
 }
 

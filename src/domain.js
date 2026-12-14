@@ -91,6 +91,10 @@ export function validateReport(kind,b,user) {
       const value=b[field.key];
       if(field.number) {
         data[field.key]=draftInt(value,field.label);
+      } else if(field.phone) {
+        const phone=text(value,field.label,{max:32,optional:true}).replace(/[\s()-]/g,'');
+        if(phone&&!/^(0\d{9}|\+[1-9]\d{7,14})$/.test(phone))throw new InputError(`${field.label} must be a 10-digit Sri Lankan number or an international number starting with +.`);
+        data[field.key]=phone;
       } else if(field.options) {
         if(!(draft&&(value===undefined||value===''))&&!field.options.includes(value))throw new InputError('Select Male or Female.');
         data[field.key]=value??'';

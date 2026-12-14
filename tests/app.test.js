@@ -85,6 +85,27 @@ test('authenticated reporting workflow and authorization',{skip:!enabled},async 
    assert.equal((await PDFDocument.load(exported.body)).getPageCount(),2);
    assert.match((await officer.get(`/exports/monitoring/${id}?format=csv`)).text,/"Yes"/);
   });
+  await t.test('supplier contact numbers persist and appear in exports',async()=>{
+   const page=await teacher.get('/suppliers?month=2098-09');
+   assert.match(page.text,/type="tel" name="mobileNumber"/);
+   assert.match(page.text,/type="tel" name="whatsappNumber"/);
+   const body={_csrf:token(page.text),formToken:token(page.text,'formToken'),schoolId:u.schoolId,month:'2098-09',
+    supplierName:'Test supplier',idNumber:'TEST',bankAccountNumber:'0001',bank:'Test Bank',branch:'Test Branch',
+    sex:'Female',studentCount:25,classes:'Grade 5',mobileNumber:'077 123 4567',whatsappNumber:'+94 76 123 4567',action:'submit'};
+   assert.equal((await teacher.post('/reports/suppliers').type('form').send({...body,whatsappNumber:'invalid'})).status,422);
+   const reply=await teacher.post('/reports/suppliers').type('form').send(body);
+   assert.equal(reply.status,303);
+   const id=Number(new URL(reply.headers.location,'http://test.local').searchParams.get('id'));created.push(id);
+   const [saved]=await db.select().from(reports).where(eq(reports.id,id));
+   assert.equal(saved.submittedData.mobileNumber,'0771234567');
+   assert.equal(saved.submittedData.whatsappNumber,'+94761234567');
+   const csv=await teacher.get('/exports/suppliers?month=2098-09&format=csv');
+   assert.equal(csv.status,200);assert.match(csv.text,/"Mobile number","WhatsApp number"/);
+   assert.match(csv.text,/0771234567.*94761234567/);
+   const pdf=await teacher.get('/exports/suppliers?month=2098-09');
+   assert.equal(pdf.status,200);
+   assert.equal(pdf.body.subarray(0,5).toString(),'%PDF-');
+  });
   await t.test('all report types export PDF and CSV',async()=>{for(const kind of ['monitoring','students','nutrition','expenditure','suppliers']){const result=await admin.get('/exports/'+kind);assert.equal(result.status,200,kind);assert.match(result.headers['content-type'],/application\/pdf/);assert.ok(result.body.length>1000);const csv=await admin.get('/exports/'+kind+'?format=csv');assert.equal(csv.status,200,kind);assert.match(csv.headers['content-type'],/text\/csv/);assert.match(csv.text,/Reporting period/);}});
  }finally{
   if(created.length){await db.delete(auditLog).where(and(eq(auditLog.entityType,'report'),inArray(auditLog.entityId,created)));await db.delete(reportRevisions).where(inArray(reportRevisions.reportId,created));await db.delete(reports).where(inArray(reports.id,created));}

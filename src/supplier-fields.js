@@ -7,4 +7,6 @@ export const supplierFields = [
   { key: 'sex', label: 'Male or female', options: ['Male', 'Female'] },
   { key: 'studentCount', label: 'Number of students', number: true },
   { key: 'classes', label: 'Classes', max: 160 },
+  { key: 'mobileNumber', label: 'Mobile number', phone: true },
+  { key: 'whatsappNumber', label: 'WhatsApp number', phone: true },
 ];
